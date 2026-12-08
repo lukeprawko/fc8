@@ -8569,10 +8569,35 @@ function refreshLobbyBotNicks() {
   }
 }
 
+// Skład bota dobierany do siły składu gracza: poziom trudności zmienia przede wszystkim "mózg" AI
+// (decyzje, refleks, presję), a różnica OVR jest umiarkowana (łatwy -4, średni 0, trudny +4).
+// Dzięki temu nowy gracz z kartami startowymi nie trafia na drużynę 86 OVR już na poziomie średnim.
 function getAiTierLineup(tier) {
-  if (tier === 'hard') return { GK: 'gk_courtois', DEF: 'def_van_dijk', MID: 'mid_bellingham', FWD: 'fwd_mbappe' };
-  if (tier === 'medium') return { GK: 'gk_raya', DEF: 'def_bastoni', MID: 'mid_barella', FWD: 'fwd_isak' };
-  return { GK: 'gk_bazunu', DEF: 'def_disasi', MID: 'mid_soucek', FWD: 'fwd_broja' };
+  const fallback = {
+    hard: { GK: 'gk_courtois', DEF: 'def_van_dijk', MID: 'mid_bellingham', FWD: 'fwd_mbappe' },
+    medium: { GK: 'gk_raya', DEF: 'def_bastoni', MID: 'mid_barella', FWD: 'fwd_isak' },
+    easy: { GK: 'gk_bazunu', DEF: 'def_disasi', MID: 'mid_soucek', FWD: 'fwd_broja' }
+  };
+  try {
+    const lu = (typeof clubData !== 'undefined' && clubData && clubData.lineup) || fallback.easy;
+    const roles = ['GK', 'DEF', 'MID', 'FWD'];
+    const mine = roles.map(r => (getCardById(lu[r]) || {}).ovr || 75);
+    const avg = mine.reduce((a, b) => a + b, 0) / mine.length;
+    const offset = tier === 'hard' ? 4 : (tier === 'easy' ? -4 : 0);
+    const target = Math.max(68, Math.min(92, avg + offset));
+    const out = {};
+    for (const r of roles) {
+      const pool = PLAYERS_DB.filter(c => c.role === r);
+      if (!pool.length) return fallback[tier] || fallback.medium;
+      // najbliższe OVR do celu, z odrobiną losowości wśród 3 najlepszych dopasowań
+      const ranked = pool.slice().sort((a, b) => Math.abs(a.ovr - target) - Math.abs(b.ovr - target));
+      const pick = ranked[Math.floor(Math.random() * Math.min(3, ranked.length))];
+      out[r] = pick.id;
+    }
+    return out;
+  } catch (e) {
+    return fallback[tier] || fallback.medium;
+  }
 }
 
 function startSingleplayer() {
@@ -9085,7 +9110,8 @@ function hostStart2v2Match() {
   redNick = `${serialized[2].nick} & ${serialized[3].nick}`;
 
   applySquadStatsToTeam(blueTeam, clubData.lineup);
-  applySquadStatsToTeam(redTeam, serialized[2].lineup || getAiTierLineup(enemyAiLevel));
+  const redLineup2v2 = serialized[2].lineup || getAiTierLineup(enemyAiLevel); // liczone raz: host i goście mają ten sam skład
+  applySquadStatsToTeam(redTeam, redLineup2v2);
 
   for (const pid in hostClients) {
     const cl = hostClients[pid];
@@ -9098,7 +9124,7 @@ function hostStart2v2Match() {
         blueNick,
         redNick,
         blueLineup: clubData.lineup,
-        redLineup: serialized[2].lineup || getAiTierLineup(enemyAiLevel)
+        redLineup: redLineup2v2
       });
     }
   }
@@ -9816,7 +9842,10 @@ const ball = {
       this.isPowerShot = false;
       let p = this.owner;
       this.lastTouchTeam = p.team;
-      let carryDist = p.isShielding ? 14 : (p.isSprinting ? 18.5 : 16.5);
+      // Odległość piłki od nogi zależy od dryblingu (dribbleTightness ~12 dla 99 DRI, ~25 dla słabych)
+      const tight = p.dribbleTightness || 20;
+      const runCarry = p.isSprinting ? 14 + tight * 0.32 : 13.5 + tight * 0.15;
+      let carryDist = p.isShielding ? 14 : runCarry;
       let offsetAngle = p.angle;
       let extraZ = 0;
 
@@ -9843,7 +9872,7 @@ const ball = {
           extraZ = Math.sin(progress * Math.PI) * 48;
         }
       } else if (p.isMoving) {
-        carryDist = (p.isSprinting ? 18.5 : 16.5) + Math.sin(p.animCycle * 0.5) * 1.8;
+        carryDist = runCarry + Math.sin(p.animCycle * 0.5) * (p.isSprinting ? 1.4 + tight * 0.06 : 1.2);
       }
 
       // Ultra-płynne, dynamiczne prowadzenie piłki tuż przy nodze (błyskawiczne zwroty, zero opóźnienia za plecy)
@@ -9943,7 +9972,7 @@ const ball = {
 
         if (this.x < WORLD.marginX) {
           if (this.y > goalTop && this.y < goalBottom && this.z < 58) {
-            if (this.x < WORLD.marginX - 20) {
+            if (this.x < WORLD.marginX - this.radius) { // cała piłka za linią bramkową
               scoreRed++;
               this.netSwayLeft = Math.min(38, 16 + speed * 1.15);
               try { SFX.play('crowd_roar'); } catch (e) {}
@@ -9963,7 +9992,7 @@ const ball = {
           }
         } else if (this.x > WORLD.width - WORLD.marginX) {
           if (this.y > goalTop && this.y < goalBottom && this.z < 58) {
-            if (this.x > WORLD.width - WORLD.marginX + 20) {
+            if (this.x > WORLD.width - WORLD.marginX + this.radius) { // cała piłka za linią bramkową
               scoreBlue++;
               this.netSwayRight = Math.min(38, 16 + speed * 1.15);
               try { SFX.play('crowd_roar'); } catch (e) {}
@@ -10013,9 +10042,10 @@ const ball = {
             // Zbalansowany i skuteczny zasięg rąk bramkarza:
             const divBonus = ((p.statDiv || 75) - 75) * 0.22 + ((p.statPos || 75) - 75) * 0.14;
             const hasFarReach = (p.hasPlayStyle && (p.hasPlayStyle('far_reach') || p.hasPlayStyle('cat_reflex')));
+            // Zasięg rąk: realny wyprost w szczupaku (~ramiona) zamiast "magnesu" na pół bramki
             reach = p.gkDiveTimer > 0
-              ? p.radius + this.radius + 36 + divBonus * 1.2 + (hasFarReach ? 16 : 0)
-              : p.radius + this.radius + 18 + divBonus * 0.8 + (hasFarReach ? 8 : 0);
+              ? p.radius + this.radius + 18 + divBonus * 0.8 + (hasFarReach ? 8 : 0)
+              : p.radius + this.radius + 12 + divBonus * 0.5 + (hasFarReach ? 4 : 0);
           } else if (p.hasPlayStyle && p.hasPlayStyle('intercept_wall')) {
             reach += 5;
           } else if (p.hasPlayStyle && p.hasPlayStyle('anticipate')) {
@@ -10046,7 +10076,8 @@ if (best) {
           };
           if (p.role === 'GK') {
             const han = p.statHan || Math.round((p.statDef || 75) * 0.65 + (p.ovr || 75) * 0.35);
-            const isSave = p.gkDiveTimer > 0 || speed > 9.0;
+            const towardOwnGoal = (p.team === 'blue' ? this.vx < -2 : this.vx > 2);
+            const isSave = towardOwnGoal && (p.gkDiveTimer > 0 || speed > 9.0);
             if (isSave) {
               if (p.team === 'blue') matchStats.savesBlue++; else matchStats.savesRed++;
               playAndBroadcastSFX('save');
@@ -10056,26 +10087,40 @@ if (best) {
             // Zdolność pewnego chwytu piłki zależy od statystyk bramkarza (statHan / OVR):
             const hasCat = p.playstyle === 'cat_reflex';
             // Zbalansowany limit chwytu: atomowe bomby (>14.5-17.5) są parowane, lżejsze strzały łapane pewnie
-            const baseCatchLimit = 12.8 + (han - 75) * 0.18 + (hasCat ? 2.2 : 0);
-            const catchThreshold = p.gkDiveTimer > 0 ? baseCatchLimit - 1.2 : baseCatchLimit;
+            // Pewny chwyt zależy od siły strzału względem HAN. Szczupak utrudnia złapanie piłki.
+            const baseCatchLimit = 18.5 + (han - 75) * 0.18 + (hasCat ? 1.6 : 0);
+            const catchThreshold = p.gkDiveTimer > 0 ? baseCatchLimit - 2.5 : baseCatchLimit;
+            // Strefa niepewności: nieco powyżej limitu bramkarz czasem złapie, czasem odbije
+            const catchChance = speed <= catchThreshold ? 1 : Math.max(0, 1 - (speed - catchThreshold) / 8);
 
-            if (speed > catchThreshold) {
-              // Parada bramkarska: odbicie na rożny lub aut (w bok i poza światło bramki, a NIE przed siebie!)
-              const ownGoalX = p.team === 'blue' ? WORLD.marginX : WORLD.width - WORLD.marginX;
+            if (Math.random() > catchChance) {
+              // Parada bez chwytu: piłka odbita w bok. Przy słupku/pod poprzeczką może pójść na rzut rożny,
+              // w środku bramki zwykle wraca do gry (możliwa dobitka), nigdy prosto pod nogi strzelca.
               const attackDir = p.team === 'blue' ? 1 : -1;
+              const offCenter = Math.abs(this.y - WORLD.height / 2) / (WORLD.goalHeight / 2);
               const sideY = (this.y < WORLD.height / 2) ? -1 : 1;
-              const nearGoalLine = Math.abs(this.x - ownGoalX) < 140;
+              // Na róg tylko piłka przy słupku (już poza światłem po odbiciu) albo wysoka (przeniesiona nad poprzeczką),
+              // żeby parada nigdy nie skończyła się samobójem w środek bramki.
+              const highBall = this.z > 40;
+              const cornerChance = (offCenter > 0.72 ? 0.45 : 0) + (highBall ? 0.50 : 0);
 
-              if (nearGoalLine || Math.abs(this.y - WORLD.height / 2) > WORLD.goalHeight * 0.30) {
-                // Sparowanie za linię końcową na rzut rożny lub w stronę narożnika
-                this.vx = -attackDir * (4.2 + Math.random() * 3.2);
-                this.vy = sideY * (7.6 + Math.random() * 3.8);
-                this.vz = 3.2 + Math.random() * 1.8;
+              if (Math.random() < cornerChance) {
+                if (highBall) {
+                  this.vx = -attackDir * (2.0 + Math.random() * 1.5);
+                  this.vy = sideY * (1.5 + Math.random() * 2.5);
+                  this.vz = 6.0 + Math.random() * 1.5;
+                } else {
+                  this.vx = -attackDir * (1.6 + Math.random() * 1.2);
+                  this.vy = sideY * (8.5 + Math.random() * 2.5);
+                  this.vz = 2.0 + Math.random() * 1.5;
+                }
               } else {
-                // Sparowanie szeroko w stronę linii bocznej (aut), z dala od pola karnego
-                this.vx = -attackDir * 1.4 + (Math.random() - 0.5) * 1.6;
-                this.vy = sideY * (9.2 + Math.random() * 3.5);
-                this.vz = 2.0 + Math.random() * 1.5;
+                // Odbicie do przodu, w bok od środka bramki — wolna piłka w polu karnym lub przy jego krawędzi
+                const reboundPower = Math.min(9.5, speed * (0.28 + Math.random() * 0.18));
+                const reboundAngle = (attackDir > 0 ? 0 : Math.PI) + sideY * attackDir * (0.75 + Math.random() * 0.7);
+                this.vx = Math.cos(reboundAngle) * reboundPower;
+                this.vy = Math.sin(reboundAngle) * reboundPower;
+                this.vz = 1.5 + Math.random() * 2.0;
               }
 
               this.kickCooldown = 15;
@@ -10202,7 +10247,9 @@ if (best) {
 const TRICK_COST = { feint: 14, stepover: 12, roulette: 18, elastico: 22, rabona: 22, rainbow: 26, sombrero: 26, gaucho: 24 };
 
 // Pole karne drużyny broniącej (niebiescy bronią lewej bramki, czerwoni prawej) - zgodne z rysunkiem boiska
-const PEN_BOX = { w: 250, h: 480 };
+// Wymiary identyczne z liniami rysowanymi na boisku 3D (pole karne 210 x 420, punkt karny 140 od linii)
+const PEN_BOX = { w: 210, h: 420 };
+const PENALTY_SPOT_DIST = 140;
 function inPenaltyBox(defTeam, x, y, pad = 0) {
   const left = defTeam === 'blue';
   const x0 = left ? WORLD.marginX - pad : WORLD.width - WORLD.marginX - PEN_BOX.w - pad;
@@ -10336,7 +10383,7 @@ class Player {
       this.baseSpeed = 2.55 + pacCurve * 0.55;
     } else {
       this.statDiv = 75; this.statHan = 75; this.statRef = 75; this.statPos = 75;
-      this.baseSpeed = 2.95 + pacCurve * 0.75;
+      this.baseSpeed = 3.0 + pacCurve * 0.62; // tempo wyraźnie odczuwalne, ale nie przesądza meczu
     }
 
     // Przyspieszenie: karty 90+ osiągają sprint natychmiast, słabe karty potrzebują rozbiegu
@@ -10456,7 +10503,7 @@ class Player {
     this.gkDiveDirY = targetY >= this.y ? 1 : -1;
 
     // Prędkość rzutu: bramkarz szybko i skutecznie dosięga rogów bramki
-    const divePower = (hasCat ? 8.6 : 7.2) * (1 + (div - 75) * 0.008);
+    const divePower = (hasCat ? 7.4 : 6.5) * (1 + (div - 75) * 0.008);
     const forwardStep = this.team === 'blue' ? 1.4 : -1.4;
     this.vx = forwardStep;
     this.vy = this.gkDiveDirY * divePower;
@@ -10492,6 +10539,8 @@ class Player {
     if (this.speedBoostTimer > 0) this.speedBoostTimer--;
     if (this.aiDecisionCooldown > 0) this.aiDecisionCooldown--;
     if (this.trickCooldown > 0) this.trickCooldown--;
+    if (this.standTackleCd > 0) this.standTackleCd--;
+    if (this.gkSmotherCd > 0) this.gkSmotherCd--;
 
     if (this.stunTimer > 0) {
       this.stunTimer--;
@@ -10765,7 +10814,6 @@ class Player {
         }
       }
     } else {
-      if (this.playStyleTimer > 0) this.playStyleTimer--;
       const curMaxStam = this.maxStamina || 100;
       const isRelentless = this.hasPlayStyle('relentless');
       this.stamina = Math.min(curMaxStam, this.stamina + (isRelentless ? 0.24 : 0.16));
@@ -10786,15 +10834,44 @@ class Player {
     if (setPiece.active || matchPhase !== 'PLAYING') return false;
     const c = ball.owner;
     if (!c || c.team === this.team || c.role === 'GK' || c.sentOff) return false;
+    if (this.gkSmotherCd > 0) return false; // po nieudanym wyjściu bramkarz podnosi się z murawy
     if (!inPenaltyBox(this.team, c.x, c.y, 10)) return false;
 
     const dx = c.x - this.x, dy = c.y - this.y;
     const d = Math.hypot(dx, dy) || 1;
     const a = Math.atan2(dy, dx);
-    const reach = this.radius + c.radius + 22;
+    const reach = this.radius + c.radius + 18;
+
+    // Wychodzi tylko w sytuacji sam na sam (żaden obrońca nie jest bliżej napastnika niż bramkarz)
+    const mates = (this.team === 'blue' ? blueTeam : redTeam).filter(p => p !== this && !p.sentOff);
+    const covered = mates.some(m => Math.hypot(m.x - c.x, m.y - c.y) < Math.min(d * 0.8, 90));
+    if (covered || d > 240) return false;
 
     if (d <= reach) {
-      // Natychmiastowy odbiór: odepchnięcie rywala + przejęcie piłki (zwód/zastawka nie pomagają)
+      // Pojedynek bramkarz vs napastnik: wynik zależy od statystyk i od tego, czy napastnik robi zwód
+      const gkScore = (this.statDiv || 75) * 0.35 + (this.statPos || 75) * 0.35 + (this.statRef || 75) * 0.30;
+      const attScore = (c.statDri || 75) * 0.70 + (c.statPac || 75) * 0.30;
+      let odds = 0.52 + (gkScore - attScore) * 0.016;
+      if (c.trickTimer > 0) odds -= 0.22;
+      if (c.isShielding) odds -= 0.08;
+      if (this.hasPlayStyle('far_reach') || this.hasPlayStyle('cat_reflex')) odds += 0.06;
+      odds = Math.max(0.18, Math.min(0.82, odds));
+
+      if (Math.random() > odds) {
+        // Nieudane wyjście: bramkarz rzuca się pod nogi, ale napastnik go mija
+        this.gkSmotherCd = 95;
+        this.stunTimer = 28;
+        this.vx = Math.cos(a) * 2.4;
+        this.vy = Math.sin(a) * 2.4;
+        if (Math.random() < 0.14) {
+          handleFoul(this, c); // bramkarz podciął napastnika — rzut karny
+        } else {
+          spawnFloater(c.x, c.y, 'MINIĘTY BRAMKARZ!', '#f5b041');
+        }
+        return true;
+      }
+
+      // Udane wyjście: bramkarz zgarnia piłkę spod nóg
       c.isShielding = false;
       c.trickTimer = 0;
       c.trickType = null;
@@ -11083,21 +11160,20 @@ class Player {
           this.gkRollId = ball.shotId;
           const refStat = this.statRef || 75;
           const posStat = this.statPos || 75;
-          const divStat = this.statDiv || 75;
-          const reflexBonus = (refStat - 75) * 0.004 + (posStat - 75) * 0.003;
-          const hasCat = (this.hasPlayStyle && (this.hasPlayStyle('far_reach') || this.hasPlayStyle('cat_reflex')));
-
-          // Kara do refleksu wyłącznie przy bombach z bliska
-          const bSpeed = Math.hypot(ball.vx, ball.vy);
-          const closeDistPen = dx < 130 ? (130 - dx) * 0.0012 : 0;
-          const rocketPen = bSpeed > 24.0 ? (bSpeed - 24.0) * 0.020 : 0;
-
-          const baseReaction = (cfg.diveReflex * 0.94) + reflexBonus + (hasCat ? 0.08 : 0) - closeDistPen - rocketPen;
-          // Bramkarze realnie bronią! Wysoki wskaźnik obrony w świetle bramki:
-          this.gkReacts = Math.random() < clamp(baseReaction, 0.75, 0.98);
+          const hasCat = this.hasPlayStyle('far_reach') || this.hasPlayStyle('cat_reflex');
+          // Czas reakcji (klatki) po strzale: refleks + ustawienie + poziom bota. Strzał z bliska = mniej czasu.
+          let react = 13 - (refStat - 75) * 0.10 - (posStat - 75) * 0.05 - (cfg.diveReflex - 0.94) * 40 - (hasCat ? 1.5 : 0);
+          react += Math.random() * 3;
+          // Czasem bramkarz źle odczyta strzał (zasłonięty, rogal, rykoszet)
+          const misread = (ball.isFinesseShot ? 0.10 : 0.04) + (1 - cfg.diveReflex) * 0.5;
+          if (Math.random() < misread) react += 7 + Math.random() * 6;
+          this.gkReactAt = tickCount + Math.max(3, Math.round(react));
+          this.gkReacts = true;
         }
         const yDiff = Math.abs(predY - this.y);
-        if (this.gkReacts && ball.z < 82 && Math.abs(predY - cy) < WORLD.goalHeight * 0.66 && yDiff > 12) {
+        const reacted = tickCount >= (this.gkReactAt || 0);
+        if (!reacted) predY = null; // przed reakcją bramkarz nie "zna" jeszcze toru lotu piłki
+        if (reacted && this.gkReacts && ball.z < 82 && Math.abs(predY - cy) < WORLD.goalHeight * 0.66 && yDiff > 12) {
           if (dx < 650) {
             this.startGkDive(predY);
             return;
@@ -11120,12 +11196,17 @@ class Player {
         // Skracanie kąta: bramkarz dynamicznie wybiega do 65-160px przed bramkę, aby zamknąć światło bramki
         const rushDepth = clamp(dGoalBall * 0.48, 65, 160);
         tx = ownGoalX + dir * rushDepth;
-        ty = cy + clamp((ball.owner.y - cy) * 0.85, -WORLD.goalHeight * 0.52, WORLD.goalHeight * 0.52);
+        const lineDist1v1 = Math.max(1, Math.abs(ball.owner.x - ownGoalX));
+        ty = cy + clamp((ball.owner.y - cy) * Math.min(1, rushDepth / lineDist1v1), -WORLD.goalHeight * 0.52, WORLD.goalHeight * 0.52);
       } else {
         const out = ball.owner && ball.owner.team !== this.team && dGoalBall < 180 ? 92 : clamp(dGoalBall * 0.16, 28, 80);
         tx = ownGoalX + dir * out;
-        // Aktywne ustawienie w świetle uderzenia (92% śledzenia trajektorii zamiast bierności)
-        ty = cy + clamp(((predY !== null ? predY : ball.y + ball.vy * 4) - cy) * 0.92, -WORLD.goalHeight * 0.50, WORLD.goalHeight * 0.50);
+        // Ustawienie na dwusiecznej kąta: bramkarz stoi na linii piłka -> środek bramki, w odległości "out"
+        // od linii bramkowej. Dzięki temu zamyka oba słupki, a nie tylko bliższy (jak przy kopiowaniu Y piłki).
+        const bxAhead = ball.x + ball.vx * 4, byAhead = ball.y + ball.vy * 4;
+        const lineDist = Math.max(1, Math.abs(bxAhead - ownGoalX));
+        const tBis = Math.min(1, out / lineDist);
+        ty = cy + clamp((byAhead - cy) * tBis, -WORLD.goalHeight * 0.45, WORLD.goalHeight * 0.45);
         if (predY !== null) ty = cy + clamp(predY - cy, -WORLD.goalHeight * 0.49, WORLD.goalHeight * 0.49);
       }
       tx = clamp(tx, Math.min(ownGoalX + dir * 6, ownGoalX + dir * 165), Math.max(ownGoalX + dir * 6, ownGoalX + dir * 165));
@@ -11152,7 +11233,19 @@ class Player {
       const rRisk = laneRisk(this.x, this.y, enemyGoalX, cy, foes);
       const inShootingZone = (enemyGoalX - this.x) * dir > 0 && dGoal < (cfg.shootDist * (0.86 + sho / 220));
       const isOneOnOne = dGoal < 340 && foes.every(f => (f.x - this.x) * dir < -15 || dist(this, f) > 70);
-      const canShoot = inShootingZone && (rRisk < 0.36 || isOneOnOne || (pressed && dGoal < 270) || this.holdTicks > 42);
+      // Jakość sytuacji (xG): kąt widzenia światła bramki, zasłonięcie przez rywali, ustawienie bramkarza
+      const gTop = cy - WORLD.goalHeight / 2, gBot = cy + WORLD.goalHeight / 2;
+      const mouth = Math.abs(normalizeAngle(Math.atan2(gTop - this.y, enemyGoalX - this.x) - Math.atan2(gBot - this.y, enemyGoalX - this.x)));
+      let xg = Math.min(0.75, 0.60 * Math.pow(mouth, 2.8));
+      xg *= 1 - Math.min(0.75, rRisk * 0.65);
+      if (gk) {
+        const gkOff = Math.abs(gk.y - (this.y + (cy - this.y) * Math.min(1, Math.abs(gk.x - this.x) / Math.max(1, Math.abs(enemyGoalX - this.x)))));
+        if (gkOff > 60) xg *= 1.25; // bramkarz źle ustawiony
+      }
+      xg *= 0.85 + (sho - 50) / 160;
+      const tierKey = this.getBotTier();
+      const xgNeed = tierKey === 'hard' ? 0.16 : (tierKey === 'easy' ? 0.10 : 0.13);
+      const canShoot = inShootingZone && (xg >= xgNeed || (isOneOnOne && xg >= xgNeed * 0.7) || (pressed && xg >= xgNeed * 0.75) || (this.holdTicks > 90 && xg >= 0.06));
 
       if (this.aiDecisionCooldown <= 0 && canShoot) {
         const keeperY = gk ? gk.y + gk.vy * 4 : cy;
@@ -11163,9 +11256,8 @@ class Player {
         let aimY = Math.abs(topCorner - keeperY) > Math.abs(botCorner - keeperY) ? topCorner : botCorner;
 
         // Błąd celności (mniejszy dla wyższych poziomów i kart z dobrym SHO):
-        const deadBall = this.playstyle === 'dead_ball' ? 0.70 : 1.0;
-        const aimError = ((1 - cfg.passAcc) * 45 + (100 - sho) * 0.26) * deadBall / (cfg.shotQuality || 1);
-        aimY += (Math.random() - 0.5) * aimError * (pressed ? 1.2 : 0.75);
+        // Pod presją lub z bliska AI celuje bezpieczniej (bliżej środka rogu), z daleka ryzykuje okienko
+        aimY = cy + (aimY - cy) * (pressed ? 0.80 : 0.92);
 
         // MOC STRZAŁU: Skaluje się z parametrem SHOOTING (zakres 20.5 - 28.0 dla zwykłych, do 34.0 dla Power Shot!)
         const shoFactor = (sho - 50) / 50;
@@ -11184,8 +11276,14 @@ class Player {
           if (isFin) this.activatePlayStyle('finesse_shot');
         }
 
+        // Realistyczny rozrzut strzału (kąt): SHO, poziom bota, presja, zmęczenie, bieg
+        const deadBall = this.hasPlayStyle('dead_ball') ? 0.75 : 1.0;
+        const stamR = this.stamina / (this.maxStamina || 100);
+        const errRad = (0.030 + (1 - cfg.passAcc) * 0.22 + (99 - sho) * 0.0022) * deadBall / (cfg.shotQuality || 1)
+          * (pressed ? 1.35 : 1) * (1 + (1 - stamR) * 0.5) * (this.isSprinting ? 1.2 : 1);
+        const shotErr = (Math.random() + Math.random() - 1) * errRad;
         if (this.team === 'blue') matchStats.shotsBlue++; else matchStats.shotsRed++;
-        ball.kick(this, Math.atan2(aimY - this.y, enemyGoalX - this.x), shotSpeed, shotLift, 16, isPS, isFin);
+        ball.kick(this, Math.atan2(aimY - this.y, enemyGoalX - this.x) + shotErr, shotSpeed, shotLift, 16, isPS, isFin);
         camera.shake = 1.0;
         this.holdTicks = 0;
         this.aiDecisionCooldown = cfg.reactDelay + 14;
@@ -11413,9 +11511,9 @@ class Player {
 
       if (carrier) {
         const d = dist(this, carrier);
-        // BOT UŻYWA AKTYWNEGO ODBIORU PIŁKI (STANDING TACKLE & WYKROK)
-        if (d <= 68 && this.tackleCd <= 0) {
-          this.tackleCd = 32 + Math.round((1 - cfg.vision) * 22);
+        // BOT WYBIERA MOMENT ODBIORU: wchodzi, gdy szansa jest dobra (lub gdy rywal ucieka mu na bramkę)
+        if (d <= 54 && this.tackleCd <= 0 && this.aiWantsTackle(carrier, cfg, ownGoalX, cy)) {
+          this.tackleCd = 26 + Math.round((1 - cfg.vision) * 30);
           this.angle = Math.atan2(carrier.y - this.y, carrier.x - this.x);
           performStandingTackle(this);
         } else if (d > 55 && d < 105 && this.slideCooldown <= 0 && Math.random() < (cfg.slideChance * 1.5) &&
@@ -11475,13 +11573,31 @@ class Player {
     tx = clamp(tx, WORLD.marginX + 65, WORLD.width - WORLD.marginX - 65);
     ty = clamp(ty, WORLD.marginY + 45, WORLD.height - WORLD.marginY - 45);
 
-    if (carrier && dist(this, carrier) <= 60 && this.tackleCd <= 0) {
-      this.tackleCd = 35 + Math.round((1 - cfg.vision) * 20);
+    if (carrier && dist(this, carrier) <= 50 && this.tackleCd <= 0 && this.aiWantsTackle(carrier, cfg, ownGoalX, cy)) {
+      this.tackleCd = 30 + Math.round((1 - cfg.vision) * 30);
       this.angle = Math.atan2(carrier.y - this.y, carrier.x - this.x);
       performStandingTackle(this);
     }
 
     this.moveTowards(tx, ty, (0.88 + cfg.vision * 0.08) * cfg.speedMult, Math.hypot(tx - this.x, ty - this.y) > 165 && this.stamina > 30);
+  }
+
+  // Decyzja AI o odbiorze: ocena szansy, ryzyka faulu (wejście od tyłu) i zagrożenia bramki
+  aiWantsTackle(carrier, cfg, ownGoalX, cy) {
+    if (this.standTackleCd > 0 || this.stunTimer > 0) return false;
+    const fromCarrier = Math.atan2(this.y - carrier.y, this.x - carrier.x);
+    const rel = Math.abs(normalizeAngle(fromCarrier - carrier.angle));
+    const fromBehind = rel > 2.2;
+    const danger = Math.hypot(carrier.x - ownGoalX, carrier.y - cy) < 420;
+    const inOwnBox = inPenaltyBox(this.team, carrier.x, carrier.y, 5);
+    // Boty nie wchodzą od tyłu (to prawie zawsze faul, a przy sytuacji sam na sam czerwona kartka);
+    // zamiast tego dobiegają i ustawiają się między rywalem a bramką
+    if (fromBehind) return false;
+    const odds = estimateTackleOdds(this, carrier);
+    let need = 0.62 - cfg.vision * 0.22; // easy ~0.44, hard ~0.40, ale hard rzadziej wchodzi od tyłu
+    if (danger) need -= 0.10;
+    if (inOwnBox) need += 0.08; // ostrożniej w polu karnym
+    return odds >= need || (danger && Math.random() < 0.08);
   }
 
   moveTowards(tx, ty, speedFactor = 1.0, sprint = false) {
@@ -12452,6 +12568,7 @@ function launchGame() {
   matchTimeRemaining = MATCH_DURATION_SECONDS;
   matchEnded = false;
   matchStats.reset();
+  resetPlayersForNewMatch();
 
   setDefaultTeamPositions();
   setupKickoff('blue');
@@ -12738,6 +12855,41 @@ function requestRematch() {
   if (!isSinglePlayer) startPingLoop();
 }
 
+// Pełny reset stanu zawodników przed nowym meczem (kartki, wykluczenia, kondycja, liczniki AI).
+// Bez tego zawodnik wyrzucony z boiska w poprzednim meczu nie wracał do składu.
+function resetPlayersForNewMatch() {
+  if (!Array.isArray(allPlayers)) return;
+  allPlayers.forEach(p => {
+    p.yellowCards = 0;
+    p.redCards = 0;
+    p.sentOff = false;
+    p.stamina = p.maxStamina || 100;
+    p.stunTimer = 0;
+    p.trickTimer = 0;
+    p.trickCooldown = 0;
+    p.speedMultiplier = 1;
+    p.isShielding = false;
+    p.isSliding = false;
+    p.slideTimer = 0;
+    p.slideCooldown = 0;
+    p.gkDiveTimer = 0;
+    p.gkDiveCooldown = 0;
+    p.gkSmotherCd = 0;
+    p.tackleCd = 0;
+    p.standTackleCd = 0;
+    p.foulCooldown = 0;
+    p.activePlayStyle = null;
+    p.playStyleTimer = 0;
+    p.holdTicks = 0;
+    p.lungeTimer = 0;
+    p.kickAnimTimer = 0;
+    p.afterimages = [];
+    p._spot = null;
+    p._markedFoe = null;
+    p.wasChaser = false;
+  });
+}
+
 function restartFullMatch() {
   if (!isSinglePlayer && pingIntervalId) { clearInterval(pingIntervalId); pingIntervalId = null; }
   scoreBlue = 0;
@@ -12753,25 +12905,7 @@ function restartFullMatch() {
   matchStats.reset();
   manualOverrideBlue = null;
   manualOverrideRed = null;
-
-  if (Array.isArray(allPlayers)) {
-    allPlayers.forEach(p => {
-      p.yellowCards = 0;
-      p.redCards = 0;
-      p.sentOff = false;
-      p.stamina = 100;
-      p.stunTimer = 0;
-      p.trickTimer = 0;
-      p.isShielding = false;
-      p.isSliding = false;
-      p.slideTimer = 0;
-      p.gkDiveTimer = 0;
-      p.activePlayStyle = null;
-      p.playStyleTimer = 0;
-      if (p.lungeTimer !== undefined) p.lungeTimer = 0;
-      if (p.kickAnimTimer !== undefined) p.kickAnimTimer = 0;
-    });
-  }
+  resetPlayersForNewMatch();
 
   document.getElementById('victoryModal').style.display = 'none';
   setDefaultTeamPositions();
@@ -12850,11 +12984,17 @@ function executeChargedAction(player, type, powerPct, aimX = mouse.worldX, aimY 
     let shotSpeed = (9.8 + ratio * 12.8) * shoScale * psMult;
     let shotLift = 1.4 + ratio * 4.4;
 
-    // Błąd celności dla słabych kart (przy perfekcyjnym timingu rozrzut = 0! Laserowa celność):
-    const deadBallBonus = player.playstyle === 'dead_ball' ? 0.72 : 1.0;
-    const accuracyError = isTimedFinishing ? 0 : ((1 - shoNorm) * 0.24 * deadBallBonus * (isLateTimed ? 1.6 : 1.0));
-    let spreadAngle = (Math.random() - 0.5) * accuracyError * (player.isMoving ? 1.5 : 0.75);
-    aimAngle += spreadAngle;
+    // Rozrzut strzału: SHO, siła, bieg/sprint, presja rywala, strzał "przez ciało", zmęczenie.
+    // Dobry timing zmniejsza rozrzut o połowę (nie zeruje go — nawet najlepsi czasem pudłują).
+    const deadBallBonus = player.hasPlayStyle('dead_ball') ? 0.72 : 1.0;
+    const nearestFoe = allPlayers.reduce((m, o) => (o.team !== player.team && !o.sentOff) ? Math.min(m, Math.hypot(o.x - player.x, o.y - player.y)) : m, 999);
+    const pressureMult = nearestFoe < 70 ? 1.4 : (nearestFoe < 120 ? 1.15 : 1.0);
+    const bodyTurn = player.isMoving ? Math.min(1, Math.abs(normalizeAngle(aimAngle - Math.atan2(player.vy, player.vx))) / Math.PI) : 0;
+    const fatigue = 1 - player.stamina / (player.maxStamina || 100);
+    const accuracyError = (0.022 + (1 - shoNorm) * 0.20) * (0.7 + ratio * 0.6) * deadBallBonus
+      * (player.isSprinting ? 1.35 : (player.isMoving ? 1.15 : 1.0)) * pressureMult * (1 + bodyTurn * 0.6) * (1 + fatigue * 0.5)
+      * (isTimedFinishing ? 0.5 : (isLateTimed ? 1.6 : 1.0));
+    aimAngle += (Math.random() + Math.random() - 1) * accuracyError;
 
     ball.kick(player, aimAngle, shotSpeed, shotLift, 16, hasPowerShot || isTimedFinishing, hasFinesse, false);
     camera.shake = isTimedFinishing ? 2.0 : 1.2;
@@ -12875,6 +13015,15 @@ function executeChargedAction(player, type, powerPct, aimX = mouse.worldX, aimY 
       else manualOverrideRed = mate;
     }
     const passSkill = Math.max(50, Math.min(99, player.statPas || 75));
+    // Rozrzut podania: PAS, presja rywala, podanie w biegu "przez ciało", zmęczenie
+    {
+      const nearFoe = allPlayers.reduce((m, o) => (o.team !== player.team && !o.sentOff) ? Math.min(m, Math.hypot(o.x - player.x, o.y - player.y)) : m, 999);
+      const turn = player.isMoving ? Math.min(1, Math.abs(normalizeAngle(aimAngle - Math.atan2(player.vy, player.vx))) / Math.PI) : 0;
+      const tired = 1 - player.stamina / (player.maxStamina || 100);
+      const passErr = (0.012 + (99 - passSkill) * 0.0016) * (nearFoe < 65 ? 1.5 : 1) * (1 + turn * 0.7) * (1 + tired * 0.4)
+        * ((hasIncisive || hasTiki || hasPinged) ? 0.7 : 1) * (player.isSprinting ? 1.25 : 1);
+      aimAngle += (Math.random() + Math.random() - 1) * passErr;
+    }
     const passBoost = hasIncisive ? 1.20 : hasTiki ? 1.08 : hasPinged ? 1.16 : 0.90 + passSkill / 750;
     let passSpeed = (8.5 + ratio * 9.5) * passBoost;
     ball.kick(player, aimAngle, passSpeed, 0, 14, false, false, hasIncisive || hasTiki || hasPinged);
@@ -12885,6 +13034,10 @@ function executeChargedAction(player, type, powerPct, aimX = mouse.worldX, aimY 
       if (player.team === 'blue') manualOverrideBlue = mate;
       else manualOverrideRed = mate;
     }
+    {
+      const lobSkill = Math.max(50, Math.min(99, player.statPas || 75));
+      aimAngle += (Math.random() + Math.random() - 1) * (0.02 + (99 - lobSkill) * 0.002) * (player.isSprinting ? 1.3 : 1);
+    }
     let lobSpeed = (7.8 + ratio * 8.8) * (player.playstyle === 'long_ball' || player.playstyle === 'aerial_threat' ? 1.14 : 1.0);
     let lobVz = (6.0 + ratio * 5.0) * (player.playstyle === 'aerial_threat' ? 1.12 : 1.0);
     ball.kick(player, aimAngle, lobSpeed, lobVz, 16);
@@ -12892,8 +13045,30 @@ function executeChargedAction(player, type, powerPct, aimX = mouse.worldX, aimY 
   }
 }
 
+// Szacunkowa szansa udanego odbioru na stojąco (0..1) — używana przez odbiór i przez AI do wyboru momentu.
+function estimateTackleOdds(player, carrier) {
+  const d = Math.hypot(player.x - carrier.x, player.y - carrier.y);
+  const hasAnticipate = player.hasPlayStyle('intercept_wall');
+  const hasBruiser = player.hasPlayStyle('bruiser');
+  const oppStamRatio = carrier.stamina / (carrier.maxStamina || 100);
+  const defScore = (player.statDef || 75) * 0.70 + (player.statPhy || 75) * 0.30 + (hasAnticipate ? 6 : 0) + (hasBruiser ? 4 : 0);
+  const driScore = (carrier.statDri || 75) * 0.62 + (carrier.statPhy || 75) * 0.18 + (carrier.statPac || 75) * 0.20 - (1 - oppStamRatio) * 12;
+  let p = 0.50 + (defScore - driScore) * 0.018;
+  // Piłka daleko od nogi rywala (szybki sprint, długie prowadzenie) = łatwiej ją wybić
+  const ballGap = Math.hypot(ball.x - carrier.x, ball.y - carrier.y);
+  p += (ballGap - 17) * 0.02;
+  if (carrier.isSprinting) p += 0.06;
+  if (carrier.trickTimer > 0) p -= 0.22;
+  if (carrier.isShielding) p -= 0.14;
+  p -= Math.max(0, d - 40) * 0.006;
+  return Math.max(0.08, Math.min(0.88, p));
+}
+
 function performStandingTackle(player) {
   if (!player || isInputLocked() || setPiece.active) return;
+  // Czas odnowienia odbioru: koniec ze "spamowaniem" przycisku — każdy wykrok ma swoje ryzyko
+  if (player.standTackleCd > 0 || player.stunTimer > 0) return;
+  player.standTackleCd = 28;
   player.lungeTimer = 18;
   player.stamina = Math.max(0, player.stamina - 4);
 
@@ -12904,10 +13079,13 @@ function performStandingTackle(player) {
   let distToOwner = oppWithBall ? Math.hypot(player.x - oppWithBall.x, player.y - oppWithBall.y) : 999;
   let distToBall = Math.hypot(player.x - ball.x, player.y - ball.y);
 
-  // Kierunek wykroku obronnego (lunge)
+  // Kierunek, w który zawodnik był zwrócony PRZED wykrokiem (do oceny stożka odbioru)
+  const facingBefore = player.isMoving ? Math.atan2(player.vy, player.vx) : player.angle;
+
+  // Kierunek wykroku obronnego (lunge) — celuje w piłkę, nie w ciało rywala
   let tackleAngle = player.angle;
   if (oppWithBall && distToOwner < 110) {
-    tackleAngle = Math.atan2(oppWithBall.y - player.y, oppWithBall.x - player.x);
+    tackleAngle = Math.atan2(ball.y - player.y, ball.x - player.x);
   } else if (!ball.owner && distToBall < 110) {
     tackleAngle = Math.atan2(ball.y - player.y, ball.x - player.x);
   }
@@ -12917,66 +13095,47 @@ function performStandingTackle(player) {
   player.vy = Math.sin(tackleAngle) * 3.4;
   player.angle = tackleAngle;
 
-  // Zasięg odbioru na stojąco skalowany statystykami DEF, PHY oraz cechami PlayStyle+
-  const defBonus = ((player.statDef || 75) - 70) * 0.55;
-  const hasAnticipate = (player.playstyle === 'intercept_wall' || player.hasPlayStyle('intercept_wall'));
-  const hasBruiser = (player.playstyle === 'bruiser' || player.hasPlayStyle('bruiser'));
-  const tackleRange = (hasAnticipate ? 74 : 62) + defBonus + (hasBruiser ? 6 : 0) + (player.playstyle === 'block' ? 8 : 0);
-
-  // Kąt odbioru — odbiór działa w przednim stożku (frontal cone ~160 stopni)
-  const angleDiff = oppWithBall ? Math.abs(normalizeAngle(tackleAngle - player.angle)) : 0;
-  if (angleDiff > 1.45) return;
+  // Zasięg odbioru na stojąco skalowany statystykami DEF oraz cechami PlayStyle+
+  const defBonus = ((player.statDef || 75) - 75) * 0.25;
+  const hasAnticipate = player.hasPlayStyle('intercept_wall');
+  const hasBruiser = player.hasPlayStyle('bruiser');
+  const tackleRange = 56 + defBonus + (hasAnticipate ? 6 : 0) + (player.hasPlayStyle('block') ? 4 : 0);
 
   if (oppWithBall && distToOwner < tackleRange) {
-    const oppStamRatio = (oppWithBall.stamina / (oppWithBall.maxStamina || 100));
-
-    if (oppWithBall.isShielding) {
-      let approachAngle = Math.atan2(player.y - oppWithBall.y, player.x - oppWithBall.x);
-      let angleRel = Math.abs(normalizeAngle(approachAngle - (oppWithBall.angle + Math.PI)));
-      let defPower = (player.statDef || 75) * 0.70 + (player.statPhy || 75) * 0.30 + (hasAnticipate ? 25 : 0) + (hasBruiser ? 18 : 0);
-      let shieldPower = oppWithBall.strength + (oppStamRatio * 25);
-
-      if (angleRel > 0.65 || defPower >= shieldPower || oppWithBall.stamina < 25) {
-        oppWithBall.isShielding = false;
-        oppWithBall.stunTimer = 22;
-        oppWithBall.vx *= 0.25;
-        oppWithBall.vy *= 0.25;
-        ball.owner = player;
-        ball.lastTouchTeam = player.team;
-        if (hasAnticipate) player.activatePlayStyle('intercept_wall');
-        else if (hasBruiser) player.activatePlayStyle('bruiser');
-        playAndBroadcastSFX('pass');
-        camera.shake = 0.35;
-        spawnParticles(ball.x, ball.y, 0, 16, '#00e676', 3.2, 22, 3.8);
-        return;
-      } else {
-        oppWithBall.stamina = Math.max(0, oppWithBall.stamina - 15);
-        player.vx -= Math.cos(approachAngle) * 2.2;
-        player.vy -= Math.sin(approachAngle) * 2.2;
-        spawnParticles(oppWithBall.x, oppWithBall.y, 2, 8, '#f5b041', 2.0, 14, 2.5);
-        return;
-      }
+    // Odbiór możliwy tylko w przednim stożku: obrońca biegnący tyłem do rywala nie sięgnie piłki
+    const coneDiff = Math.abs(normalizeAngle(tackleAngle - facingBefore));
+    if (player.isMoving && coneDiff > 1.9) {
+      player.stunTimer = 10;
+      return;
     }
 
-    if (oppWithBall.trickTimer > 0 && (oppWithBall.trickType === 'sombrero' || oppWithBall.trickType === 'rainbow')) {
-      if (!hasAnticipate) return;
+    // Skąd obrońca wchodzi względem kierunku biegu rywala (przód / bok / tył)
+    const fromCarrier = Math.atan2(player.y - oppWithBall.y, player.x - oppWithBall.x);
+    const rel = Math.abs(normalizeAngle(fromCarrier - oppWithBall.angle));
+    const fromBehind = rel > 2.2;
+    const fromSide = !fromBehind && rel > 1.2;
+    const foulChance = fromBehind ? 0.55 : (fromSide ? 0.12 : 0.04);
+
+    if (Math.random() < foulChance * (hasAnticipate ? 0.6 : 1)) {
+      handleFoul(player, oppWithBall);
+      return;
     }
 
-    const defScore = (player.statDef || 75) * 0.68 + (player.statPhy || 75) * 0.32 + (hasAnticipate ? 24 : 0) + (hasBruiser ? 16 : 0);
-    const driScore = (oppWithBall.statDri || 75) * 0.55 + (oppWithBall.statPhy || 75) * 0.30 + (oppStamRatio * 20);
+    const odds = estimateTackleOdds(player, oppWithBall);
+    if (Math.random() < odds) {
+      oppWithBall.isShielding = false;
+      oppWithBall.stunTimer = 16;
+      oppWithBall.vx *= 0.3;
+      oppWithBall.vy *= 0.3;
 
-    if (defScore >= driScore * 0.82) {
-      oppWithBall.stunTimer = 20;
-      oppWithBall.vx *= 0.2;
-      oppWithBall.vy *= 0.2;
-
-      if (distToOwner < 42 || hasAnticipate) {
+      if (distToOwner < 40 || (hasAnticipate && Math.random() < 0.6)) {
         ball.owner = player;
         ball.lastTouchTeam = player.team;
       } else {
+        // Piłka wybita spod nóg — wolna piłka do walki (tzw. 50/50)
         ball.owner = null;
         ball.lastTouchTeam = player.team;
-        ball.kick(player, tackleAngle, 7.8, 0.4, 12);
+        ball.kick(player, tackleAngle + (Math.random() - 0.5) * 0.9, 5.5 + Math.random() * 3, 0.4, 10);
       }
 
       if (hasAnticipate) player.activatePlayStyle('intercept_wall');
@@ -12985,11 +13144,11 @@ function performStandingTackle(player) {
       camera.shake = 0.35;
       spawnParticles(ball.x, ball.y, 0, 14, '#00e676', 3.0, 20, 3.5);
     } else {
-      oppWithBall.stamina = Math.max(0, oppWithBall.stamina - 12);
-      oppWithBall.vx *= 0.6;
-      oppWithBall.vy *= 0.6;
-      ball.vx += Math.cos(tackleAngle) * 2.5;
-      ball.vy += Math.sin(tackleAngle) * 2.5;
+      // Nieudany wykrok: obrońca traci równowagę, napastnik mija go i ucieka
+      player.stunTimer = 14;
+      player.vx *= 0.3;
+      player.vy *= 0.3;
+      oppWithBall.stamina = Math.max(0, oppWithBall.stamina - 4);
       playAndBroadcastSFX('pass');
       spawnParticles(ball.x, ball.y, 1, 8, '#f5b041', 2.2, 16, 2.5);
     }
@@ -13020,17 +13179,37 @@ function handleFoul(offender, victim) {
   const victimFacingDiff = Math.abs(normalizeAngle(victimToOffender - victim.angle));
   const fromBehind = victimFacingDiff > 2.15;
   const recklessSlide = offender.isSliding && Math.hypot(offender.vx, offender.vy) > 4.2;
+
+  // DOGSO: faul przerywający oczywistą sytuację bramkową (ofiara z piłką, blisko bramki,
+  // biegnie na bramkę i żaden inny obrońca poza bramkarzem nie stoi bliżej bramki).
+  const victimHadBall = ball.owner === victim || Math.hypot(ball.x - victim.x, ball.y - victim.y) < 45;
+  const defGoalX = offender.team === 'blue' ? WORLD.marginX : WORLD.width - WORLD.marginX;
+  const victimGoalDist = Math.hypot(victim.x - defGoalX, victim.y - WORLD.height / 2);
+  const coveringDefenders = (offender.team === 'blue' ? blueTeam : redTeam).filter(d =>
+    !d.sentOff && d !== offender && d.role !== 'GK' && Math.abs(d.x - defGoalX) < Math.abs(victim.x - defGoalX)).length;
+  const inBox = inPenaltyBox(offender.team, victim.x, victim.y);
+  const headingToGoal = ((defGoalX - victim.x) * victim.vx) > 0 || Math.hypot(victim.vx, victim.vy) < 0.5;
+  const dogso = victimHadBall && victimGoalDist < 430 && coveringDefenders === 0 && headingToGoal && (fromBehind || recklessSlide);
+
   let cardGiven = null;
   let cardText = "Rzut wolny!";
+  const cardWorthy = fromBehind || recklessSlide || (victim.isShielding && Math.random() < 0.20);
 
-  // Żółta kartka za wejście od tyłu lub niebezpieczny wślizg, a nie losowo przy każdym faulu.
-  if (fromBehind || recklessSlide || (victim.isShielding && Math.random() < 0.20) || offender.yellowCards >= 1) {
+  if (dogso && (!inBox || recklessSlide)) {
+    // Bezpośrednia czerwona kartka za przerwanie czystej sytuacji (w polu karnym tylko za brutalne wejście)
+    offender.redCards = 1;
+    offender.sentOff = true;
+    cardGiven = '#ff0055';
+    cardText = `CZERWONA KARTKA (${offender.cardName}) - przerwanie sytuacji bramkowej!`;
+    if (ball.owner === offender) ball.owner = null;
+  } else if (cardWorthy) {
+    // Druga żółta tylko za kolejny faul na kartkę, nie za każde przewinienie zawodnika z kartką
     offender.yellowCards++;
     if (offender.yellowCards >= 2) {
       offender.redCards = 1;
       offender.sentOff = true;
       cardGiven = '#ff0055';
-      cardText = `CZERWONA KARTKA (${offender.cardName})!`;
+      cardText = `DRUGA ŻÓŁTA = CZERWONA (${offender.cardName})!`;
       if (ball.owner === offender) ball.owner = null;
     } else {
       cardGiven = '#ffeb3b';
@@ -13040,13 +13219,10 @@ function handleFoul(offender, victim) {
 
   referee.blowWhistle(cardGiven, offender);
 
-  const inBlueBox = victim.x < WORLD.marginX + 210 && Math.abs(victim.y - WORLD.height / 2) < 210;
-  const inRedBox = victim.x > WORLD.width - WORLD.marginX - 210 && Math.abs(victim.y - WORLD.height / 2) < 210;
-
-  if (victim.team === 'blue' && inRedBox) {
-    triggerSetPiece('PENALTY', 'blue', WORLD.width - WORLD.marginX - 150, WORLD.height / 2, cardText);
-  } else if (victim.team === 'red' && inBlueBox) {
-    triggerSetPiece('PENALTY', 'red', WORLD.marginX + 150, WORLD.height / 2, cardText);
+  // Pole karne liczone dokładnie tak samo jak rysowane na boisku (PEN_BOX)
+  if (inBox) {
+    const spotX = offender.team === 'blue' ? WORLD.marginX + PENALTY_SPOT_DIST : WORLD.width - WORLD.marginX - PENALTY_SPOT_DIST;
+    triggerSetPiece('PENALTY', victim.team, spotX, WORLD.height / 2, cardText);
   } else {
     triggerSetPiece('FREE_KICK', victim.team, victim.x, victim.y, cardText);
   }
