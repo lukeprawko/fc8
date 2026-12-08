@@ -1,0 +1,149 @@
+rules_version = '2';
+
+// Reguły bazy Firestore dla projektu jdrgames-5f15c (konta CyberPong 3D).
+// Zasada: wszystko jest zabronione, chyba że reguła poniżej wprost na to pozwala.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Pomocnicze ----------
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isInt(v, lo, hi) {
+      return v is int && v >= lo && v <= hi;
+    }
+
+    // Nick musi odpowiadać e-mailowi konta (gra loguje przez u_<nick>@cyberpong.app),
+    // więc nikt nie podszyje się pod cudzy nick w rankingu.
+    function nickMatchesAccount(nick) {
+      return request.auth.token.email == 'u_' + nick.trim()
+        .replace('Ą', 'a').replace('Ć', 'c').replace('Ę', 'e').replace('Ł', 'l')
+        .replace('Ń', 'n').replace('Ó', 'o').replace('Ś', 's').replace('Ź', 'z')
+        .replace('Ż', 'z').lower()
+        .replace('ą', 'a').replace('ć', 'c').replace('ę', 'e').replace('ł', 'l')
+        .replace('ń', 'n').replace('ó', 'o').replace('ś', 's').replace('ź', 'z')
+        .replace('ż', 'z').replace('[^a-z0-9_]', '_') + '@cyberpong.app';
+    }
+
+    // Pola nadawane wyłącznie ręcznie w konsoli Firebase (uprawnienia admina).
+    function privilegedKeys() {
+      return ['isAdmin', 'role', 'allTalents', 'infiniteStamina', 'godMode', 'goldSmash',
+              'customSpeedMult', 'customSmashMult', 'customPaddleHeight', 'adminBadge', 'adminToken'];
+    }
+
+    function profileKeys() {
+      return ['nick', 'level', 'exp', 'sp', 'spentSp', 'freeResets', 'talents', 'stats',
+              'resetVersion', 'ownerUid', 'updatedAt', 'ranked', 'gameData'];
+    }
+
+    // Przy zakładaniu profilu pola uprzywilejowane mogą mieć tylko wartości domyślne.
+    function privilegedAreDefaults(d) {
+      return d.get('isAdmin', false) == false
+        && !('role' in d)
+        && d.get('allTalents', false) == false
+        && d.get('infiniteStamina', false) == false
+        && d.get('godMode', false) == false
+        && d.get('goldSmash', false) == false
+        && d.get('customSpeedMult', 1) == 1
+        && d.get('customSmashMult', 1) == 1
+        && d.get('customPaddleHeight', null) == null
+        && d.get('adminBadge', null) == null
+        && d.get('adminToken', null) == null;
+    }
+
+    function affected() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // Pole uprzywilejowane: bez zmian albo dopisane z wartością domyślną (klient admina
+    // dosyła brakujące pola z domyślnymi wartościami). Nadanie uprawnień — tylko w konsoli.
+    function privOk(k, def) {
+      return !affected().hasAny([k])
+        || (!(k in resource.data) && request.resource.data.get(k, def) == def);
+    }
+
+    function privilegedUntouched() {
+      return privOk('isAdmin', false) && privOk('role', null) && privOk('allTalents', false)
+        && privOk('infiniteStamina', false) && privOk('godMode', false) && privOk('goldSmash', false)
+        && privOk('customSpeedMult', 1) && privOk('customSmashMult', 1)
+        && privOk('customPaddleHeight', null) && privOk('adminBadge', null) && privOk('adminToken', null);
+    }
+
+    function validRanked(r) {
+      return r is map
+        && r.keys().hasOnly(['rating', 'wins', 'losses', 'games', 'pending', 'updatedAt'])
+        && isInt(r.rating, 100, 4000)
+        && isInt(r.wins, 0, 100000)
+        && isInt(r.losses, 0, 100000)
+        && isInt(r.games, 0, 200000)
+        && r.wins + r.losses == r.games
+        && (r.get('pending', null) == null || (r.pending is map && r.pending.size() <= 4))
+        && (!('updatedAt' in r) || r.updatedAt is number);
+    }
+
+    // Jeden zapis rankingu = co najwyżej jeden mecz i zmiana ELO w granicach współczynnika K (48).
+    function rankedStepOk(before, after) {
+      return after.games - before.games >= 0 && after.games - before.games <= 1
+        && after.wins >= before.wins
+        && after.losses >= before.losses
+        && math.abs(after.rating - before.rating) <= 48;
+    }
+
+    function validProfile(d) {
+      return d.keys().hasOnly(profileKeys().concat(privilegedKeys()))
+        && d.nick is string && d.nick.size() >= 3 && d.nick.size() <= 12
+        && (!('level' in d) || isInt(d.level, 1, 500))
+        && (!('exp' in d) || isInt(d.exp, 0, 1000000000))
+        && (!('sp' in d) || isInt(d.sp, 0, 10000))
+        && (!('spentSp' in d) || isInt(d.spentSp, 0, 10000))
+        && (!('freeResets' in d) || isInt(d.freeResets, 0, 100))
+        && (!('resetVersion' in d) || isInt(d.resetVersion, 0, 1000))
+        && (!('talents' in d) || (d.talents is map && d.talents.size() <= 100))
+        && (!('stats' in d) || (d.stats is map && d.stats.size() <= 20))
+        && (!('ownerUid' in d) || d.ownerUid == null || d.ownerUid == request.auth.uid)
+        && (!('updatedAt' in d) || d.updatedAt is number)
+        && (!('ranked' in d) || validRanked(d.ranked))
+        && (!('gameData' in d) || (d.gameData is map && d.gameData.keys().hasOnly(['fc', 'ducks'])));
+    }
+
+    // ---------- Profile graczy ----------
+
+    match /players/{uid} {
+      // Ranking TOP i profile są publiczne do odczytu (bez haseł i danych prywatnych),
+      // ale listowanie ma limit, żeby nikt nie pobierał całej bazy naraz.
+      allow get: if true;
+      allow list: if request.query.limit <= 50;
+
+      allow create: if isOwner(uid)
+        && validProfile(request.resource.data)
+        && nickMatchesAccount(request.resource.data.nick)
+        && privilegedAreDefaults(request.resource.data)
+        && (!('ranked' in request.resource.data)
+            || rankedStepOk({'rating': 1000, 'wins': 0, 'losses': 0, 'games': 0}, request.resource.data.ranked));
+
+      allow update: if isOwner(uid)
+        && validProfile(request.resource.data)
+        && privilegedUntouched()
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['nick'])
+            || nickMatchesAccount(request.resource.data.nick))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ranked'])
+            || rankedStepOk(
+                 resource.data.get('ranked', {'rating': 1000, 'wins': 0, 'losses': 0, 'games': 0}),
+                 request.resource.data.ranked));
+
+      // Usuwanie kont tylko z konsoli Firebase.
+      allow delete: if false;
+    }
+
+    // Każda inna kolekcja jest zamknięta.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
