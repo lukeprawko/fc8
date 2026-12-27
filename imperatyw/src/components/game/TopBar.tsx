@@ -1,0 +1,21 @@
+import { useGame, toggleAuto, type Panel } from '../../store/game.ts';
+import { balance, mpMax } from '../../game/economy/economy.ts';
+import { fmtDate } from '../../game/engine/util.ts';
+import { gold, num, people, signed, troops } from '../../utils/format.ts';
+import { sum } from '../../game/engine/util.ts';
+import { MAP_MODES } from '../../game/map/modes.ts';
+import { Flag } from '../Flag.tsx';
+import { Icon } from '../Icon.tsx';
+
+export function TopBar() {
+  const { g, me, ver, mode } = useGame(); void ver; if (!g) return null; const C = g.ctry(me), b = balance(g, me); const pop = sum(g.ownedBy(me).map((p) => g.s.pop[p])); const open = (p: Panel) => () => useGame.setState({ panel: p, country: -1 });
+  return <div className="top"><button className="nation" onClick={open('country')} title="Państwo"><Flag code={C.flag} w={33} /><span>{C.name}</span></button>
+    <div className="stats"><button onClick={open('economy')} title="Skarbiec i bilans tury"><Icon n="gold" /><b>{gold(C.gold)}</b><i className={b.net >= 0 ? 'good' : 'bad'}>{signed(b.net)}</i></button><button onClick={open('army')} title="Rezerwy ludzkie"><Icon n="men" /><b>{num(C.mp)}</b><i>/ {num(mpMax(g, me))}</i></button><button onClick={open('army')} title="Wojsko pod bronią"><Icon n="sword" /><b>{troops(g.soldiers(me))}</b></button><button onClick={open('country')} title="Stabilność"><Icon n="stab" /><b className={C.stab < 35 ? 'bad' : ''}>{num(C.stab)}%</b></button><button className="wide-only" onClick={open('country')} title="Ludność"><Icon n="users" /><b>{people(pop)}</b></button><button className="wide-only" onClick={open('country')} title="Zła sława: rośnie z podbojami i jednoczy przeciw tobie sąsiadów"><Icon n="infamy" /><b className={C.infamy > 15 ? 'bad' : ''}>{num(C.infamy)}</b></button></div>
+    <div className="date"><b>{fmtDate(g.s.day)}</b><span>Tura {g.s.turn}{mode === 'mp' ? ' · online' : ''}</span></div><button className="menu-btn" onClick={() => useGame.setState({ menu: true })} title="Menu (Esc)" aria-label="Menu"><Icon n="menu" /></button></div>;
+}
+const RAIL: [Panel, string, string][] = [['country', 'flag', 'Państwo'], ['economy', 'gold', 'Gospodarka'], ['tech', 'tech', 'Technologia'], ['army', 'sword', 'Wojsko'], ['diplomacy', 'diplo', 'Dyplomacja'], ['ranking', 'rank', 'Ranking'], ['log', 'log', 'Kronika']];
+export function Rail({ chat, unread }: { chat?: boolean; unread?: number }) { const { panel, setPanel } = useGame(); return <nav className="rail">{[...RAIL, ...(chat ? [['chat', 'chat', 'Gracze i czat'] as [Panel, string, string]] : [])].map(([p, i, n]) => <button key={p} className={panel === p ? 'on' : ''} onClick={() => { if (p === 'diplomacy' && panel !== p) useGame.setState({ country: -1 }); setPanel(p); }} title={n} aria-label={n}><Icon n={i} s={20} />{p === 'chat' && unread ? <em>{unread}</em> : null}</button>)}</nav>; }
+export function BottomBar({ zoom, end }: { zoom: (f: number) => void; end?: React.ReactNode }) {
+  const { mapMode, auto, speed, busy, g } = useGame(); return <><div className="modes">{MAP_MODES.map((m, i) => <button key={m.id} className={mapMode === m.id ? 'on' : ''} onClick={() => useGame.setState({ mapMode: m.id })} title={`Mapa: ${m.name} (${i + 1})`}><Icon n={'map' + m.id[0].toUpperCase() + m.id.slice(1)} s={17} /><span>{m.name}</span></button>)}<button onClick={() => zoom(1.5)} title="Przybliż (+)" aria-label="Przybliż"><Icon n="plus" s={17} /></button><button onClick={() => zoom(1 / 1.5)} title="Oddal (-)" aria-label="Oddal"><Icon n="minus" s={17} /></button></div>
+    {end ?? <div className="turn"><div className="speed"><button className={auto ? 'on' : ''} onClick={toggleAuto} title={auto ? 'Pauza (P)' : 'Automatyczne tury (P)'} aria-label={auto ? 'Pauza' : 'Automatyczne tury'}><Icon n={auto ? 'pause' : 'play'} s={16} fill={!auto} /></button>{([1, 2, 4] as const).map((v) => <button key={v} className={speed === v ? 'on' : ''} onClick={() => useGame.setState({ speed: v })} title={`Prędkość ${v}×`}>{v}×</button>)}</div><button className="end" disabled={busy || !!g?.s.over} onClick={() => void useGame.getState().endTurn()} title="Zakończ turę (Enter)">{busy ? 'Przetwarzanie…' : 'Zakończ turę'}<Icon n="next" s={18} fill /></button></div>}</>;
+}

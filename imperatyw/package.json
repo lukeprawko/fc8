@@ -1,0 +1,45 @@
+{
+  "name": "imperatyw",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "IMPERATYW - turowa strategia mapowa w przegladarce (singleplayer i multiplayer)",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "build:map": "node tools/build-map.mjs",
+    "build:functions": "node tools/build-functions.mjs",
+    "build:scenarios": "node tools/build-scenarios.mjs",
+    "simulate": "node tools/simulate.ts"
+  },
+  "dependencies": {
+    "@fontsource/alegreya-sc": "^6.0.0",
+    "@fontsource/ibm-plex-sans-condensed": "^6.0.0",
+    "@supabase/supabase-js": "^2.121.0",
+    "idb": "^8.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "country-flag-icons": "^1.6.20",
+    "d3-delaunay": "^6.0.6",
+    "d3-geo": "^3.1.2",
+    "d3-geo-projection": "^4.0.1",
+    "esbuild": "^0.28.2",
+    "mapshaper": "^0.8.32",
+    "pngjs": "^7.0.0",
+    "polygon-clipping": "^0.15.7",
+    "sharp": "^0.35.6",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
