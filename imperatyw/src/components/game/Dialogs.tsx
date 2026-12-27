@@ -1,0 +1,35 @@
+import { useMemo, useState } from 'react';
+import { useGame, type TermsDraft } from '../../store/game.ts';
+import { useApp } from '../../store/app.ts';
+import { evaluate, OFFER_NAMES, termsCost, warScore } from '../../game/diplomacy/diplomacy.ts';
+import type { Offer, Terms } from '../../game/types.ts';
+import type { Game } from '../../game/engine/index.ts';
+import { gold, num, plural, signed } from '../../utils/format.ts';
+import { Modal, Panel, Row } from '../ui.tsx';
+import { Flag } from '../Flag.tsx';
+import { Icon } from '../Icon.tsx';
+
+/** Pasek spraw do rozstrzygniecia: propozycje innych panstw i wydarzenia. */
+export function Alerts() {
+  const { g, me, ver, offer } = useGame(); void ver; const [ev, setEv] = useState<number | null>(null); if (!g) return null; const offers = g.s.offers.filter((o) => o.to === me), evs = g.s.events.filter((e) => e.c === me); const E = evs.find((e) => e.id === ev); const cmd = useGame.getState().cmd;
+  return <><div className="alerts">{offers.map((o) => <button key={o.id} className={o.kind === 'ultimatum' ? 'hot' : ''} onClick={() => useGame.setState({ offer: o })} title={`${g.ctry(o.from).name}: ${OFFER_NAMES[o.kind]}`}><Flag code={g.ctry(o.from).flag} w={24} /><span>{OFFER_NAMES[o.kind]}</span></button>)}{evs.map((e) => <button key={e.id} onClick={() => setEv(e.id)} title={e.title}><Icon n="scroll" s={17} /><span>{e.title}</span></button>)}</div>
+    {offer && offers.includes(offer) && <OfferDialog g={g} o={offer} />}{E && <Modal title={E.title} onClose={() => setEv(null)}><p>{E.text}</p><div className="acts col">{E.options.map((t, i) => <button className="btn" key={t} onClick={() => { cmd({ t: 'event', id: E.id, opt: i }); setEv(null); }}>{t}</button>)}</div></Modal>}</>;
+}
+const names = (g: Game, l?: number[]) => (l ?? []).map((p) => g.w.name(p)).join(', ');
+function TermsView({ g, t, from, to }: { g: Game; t: Terms; from: number; to: number }) { return <>{t.give?.length ? <Row k={`${g.ctry(from).name} oddaje`}>{names(g, t.give)}</Row> : null}{t.take?.length ? <Row k={`${g.ctry(to).name} oddaje`}>{names(g, t.take)}</Row> : null}{t.gold ? <Row k={`${g.ctry(t.gold > 0 ? from : to).name} płaci`}>{gold(Math.abs(t.gold))}</Row> : null}</>; }
+function OfferDialog({ g, o }: { g: Game; o: Offer }) {
+  const F = g.ctry(o.from); const close = () => useGame.setState({ offer: null }); const act = (yes: boolean) => { useGame.getState().cmd({ t: 'respond', id: o.id, yes }); close(); }; const w = o.kind === 'call' ? g.s.wars.find((x) => x.id === o.terms.war) : null;
+  const text: Record<string, string> = { alliance: 'proponuje sojusz. Będziecie bronić się nawzajem.', nap: 'proponuje pakt o nieagresji na 40 tur.', access: 'prosi o prawo przemarszu przez twoje ziemie.', peace: 'proponuje pokój.', trade: 'proponuje wymianę.', ultimatum: 'stawia ultimatum. Odmowa da im pretekst do wojny.', call: 'wzywa cię do udziału w wojnie.' };
+  return <Modal title={OFFER_NAMES[o.kind]} onClose={close}><div className="crest"><Flag code={F.flag} w={66} /><div><h3>{F.name}</h3><p>{F.name} {text[o.kind]}</p></div></div><TermsView g={g} t={o.terms} from={o.from} to={o.to} />{o.kind === 'peace' && !o.terms.give && !o.terms.take && !o.terms.gold && <p className="note">Biały pokój: granice wracają do stanu sprzed wojny.</p>}{w && <Row k="Przeciwnicy">{(w.a.includes(o.from) ? w.d : w.a).map((x) => g.ctry(x).name).join(', ')}</Row>}<div className="acts end"><button className="btn" onClick={close}>Później</button><button className="btn danger" onClick={() => act(false)}>Odrzuć</button><button className="btn on" onClick={() => act(true)}>Przyjmij</button></div></Modal>;
+}
+
+/** Ustalanie warunkow bezposrednio na mapie: klikniecie prowincji dodaje ja do umowy. */
+export function TermsPanel() {
+  const { g, me, draft: d, ver } = useGame(); void ver; const toast = useApp((s) => s.toast); const terms = useMemo<Terms>(() => (d ? { ...(d.give.length ? { give: d.give } : {}), ...(d.take.length ? { take: d.take } : {}), ...(d.gold ? { gold: d.gold } : {}) } : {}), [d]); if (!g || !d) return null; const T = g.ctry(d.to), M = g.ctry(me); const war = g.warBetween(me, d.to); const v = T.human ? null : evaluate(g, { id: 0, from: me, to: d.to, kind: d.kind, terms, turn: g.s.turn }); const set = (p: Partial<TermsDraft>) => useGame.setState({ draft: { ...d, ...p } }); const mx = Math.max(10, Math.round(Math.max(M.gold, T.gold, T.last.inc * 10))); const occ = war ? g.ownedBy(d.to).filter((p) => (war.a.includes(me) ? war.a : war.d).includes(g.s.ctrl[p])) : [];
+  return <Panel title={{ peace: 'Warunki pokoju', trade: 'Wymiana', ultimatum: 'Ultimatum' }[d.kind]} icon="scroll" className="left" onClose={() => useGame.setState({ draft: null })}><div className="versus"><Flag code={M.flag} w={36} /><Icon n="diplo" s={18} /><Flag code={T.flag} w={36} /></div><p className="note">Klikaj prowincje na mapie: {d.kind === 'ultimatum' ? 'zaznaczasz ziemie, których żądasz.' : 'cudze to twoje żądania, własne to ustępstwa.'}</p>{war && <><Row k="Wynik wojny">{signed(warScore(g, war, me, d.to))}</Row><Row k="Koszt żądań">{num(termsCost(g, me, d.to, terms))}</Row></>}
+    <h3>Żądam ({d.take.length})</h3><Chips g={g} l={d.take} rm={(p) => set({ take: d.take.filter((x) => x !== p) })} />{occ.length > 0 && <button className="btn full" onClick={() => set({ take: [...new Set([...d.take, ...occ])] })}>Dodaj wszystkie okupowane ({occ.length})</button>}{d.kind !== 'ultimatum' && <><h3>Oddaję ({d.give.length})</h3><Chips g={g} l={d.give} rm={(p) => set({ give: d.give.filter((x) => x !== p) })} /></>}
+    <label className="slider"><span>{d.gold > 0 ? 'Płacę' : d.gold < 0 ? 'Żądam złota' : 'Złoto'}</span><b>{gold(Math.abs(d.gold))}</b><input type="range" min={-mx} max={d.kind === 'ultimatum' ? 0 : Math.max(0, Math.floor(M.gold))} value={d.gold} onChange={(e) => set({ gold: +e.target.value })} /></label>
+    {v ? <div className={`verdict ${v.score >= 0 ? 'yes' : 'no'}`}><b>{v.score >= 0 ? 'Zgodzą się' : 'Odmówią'} ({signed(v.score).replace(',0', '')})</b>{v.why.map(([n, x]) => <Row key={n} k={n} tone={x > 0 ? 'good' : 'bad'}>{x > 0 ? '+' : ''}{x}</Row>)}</div> : <p className="note">Decyzję podejmie gracz.</p>}
+    <div className="acts"><button className="btn on" disabled={(d.kind === 'trade' && !d.give.length && !d.take.length && !d.gold) || (d.kind === 'ultimatum' && !d.take.length && d.gold >= 0)} onClick={() => { if (useGame.getState().cmd({ t: 'offer', kind: d.kind, c: d.to, terms }).ok) { toast('Warunki wysłane. Odpowiedź po zakończeniu tury.', 'ok'); useGame.setState({ draft: null }); } }}>Wyślij</button><button className="btn" onClick={() => useGame.setState({ draft: null })}>Anuluj</button></div></Panel>;
+}
+function Chips({ g, l, rm }: { g: Game; l: number[]; rm: (p: number) => void }) { if (!l.length) return <p className="note">Nic</p>; if (l.length > 24) return <p className="note">{plural(l.length, 'prowincja', 'prowincje', 'prowincji')}: {names(g, l.slice(0, 12))}…</p>; return <div className="chips">{l.map((p) => <button key={p} onClick={() => rm(p)} title="Usuń">{g.w.name(p)}<Icon n="close" s={11} /></button>)}</div>; }

@@ -48,6 +48,21 @@ jobs:
             cd ..
           fi
 
+      - name: Setup Node.js 22 (Imperatyw)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test and Build Imperatyw
+        env:
+          VITE_SUPABASE_URL: ${{ vars.IMPERATYW_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.IMPERATYW_SUPABASE_ANON_KEY }}
+        run: |
+          cd imperatyw
+          npm ci
+          npm test
+          npm run build
+
       - name: Stage public site
         run: |
           mkdir -p _site/assets
@@ -64,6 +79,7 @@ jobs:
           if [ -d fc28 ]; then
             cp -R fc28 _site/fc28
           fi
+          cp -R imperatyw/dist _site/imperatyw
           if [ -d "fc28 2.0" ]; then
             mkdir -p "_site/fc28 2.0" "_site/fc28-2.0" "_site/fc28_2.0"
             cp -R "fc28 2.0"/* "_site/fc28 2.0/"
