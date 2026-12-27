@@ -1,0 +1,18 @@
+project_id = "imperatyw"
+[api]
+enabled = true
+schemas = ["public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+[auth]
+enabled = true
+site_url = "https://jdrgames.pl/imperatyw/"
+additional_redirect_urls = ["https://lukeprawko.github.io/fc8/imperatyw/", "http://localhost:5173/", "http://localhost:4173/"]
+enable_signup = true
+enable_anonymous_sign_ins = true
+minimum_password_length = 8
+[auth.email]
+enable_signup = true
+enable_confirmations = false
+[functions.game]
+verify_jwt = false

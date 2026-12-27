@@ -1202,7 +1202,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
     </button>
   </div>
-  <iframe id="gameFrame" src="about:blank" allow="autoplay; fullscreen; gamepad; cross-origin-isolated"></iframe>
+  <iframe id="gameFrame" src="about:blank" allow="autoplay; fullscreen; gamepad; clipboard-write; cross-origin-isolated"></iframe>
 </div>
 
 <script>
@@ -1427,7 +1427,7 @@ const ICONS = {
 };
 
 /* ==========================================================================
-   BIBLIOTEKA 6 SLOTÓW (3 DOSTĘPNE + 3 ZASZYFROWANE BEZ LEAKÓW)
+   BIBLIOTEKA 6 SLOTÓW (4 DOSTĘPNE + 2 ZASZYFROWANE BEZ LEAKÓW)
    ========================================================================== */
 const GAMES = [
   {
@@ -1466,7 +1466,18 @@ const GAMES = [
     glow: 'rgba(245, 158, 11, 0.36)',
     rgb: { r: 245, g: 158, b: 11 }
   },
-  { status: 'locked', slotCode: 'SLOT #04' },
+  {
+    title: 'Imperatyw',
+    url: 'imperatyw/index.html',
+    status: 'ready',
+    desc: 'Turowa strategia na prawdziwej mapie świata. Ponad 3600 prowincji, od 1444 roku do dziś. Prowadź państwo solo albo ze znajomymi online.',
+    tags: ['Strategia', 'Turowa', 'Multiplayer', 'vs AI'],
+    image: 'assets/cover_imperatyw.jpg',
+    players: '1 - 16 Graczy',
+    accent: '#d6a84a',
+    glow: 'rgba(214, 168, 74, 0.34)',
+    rgb: { r: 214, g: 168, b: 74 }
+  },
   { status: 'locked', slotCode: 'SLOT #05' },
   { status: 'locked', slotCode: 'SLOT #06' }
 ];

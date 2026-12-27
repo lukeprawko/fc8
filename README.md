@@ -6,6 +6,7 @@ Oficjalne repozytorium platformy gier **JDR Games** z flagowym projektem **CYBER
 - **Strona główna JDR Games:** [https://jdrgames.pl/](https://jdrgames.pl/)
 - **CYBERFC 28 2.0 (Wersja główna):** [https://jdrgames.pl/fc28/](https://jdrgames.pl/fc28/)
 - **CYBERFC 28 2.0 (Ścieżka bezpośrednia 2.0):** [https://jdrgames.pl/fc28-2.0/](https://jdrgames.pl/fc28-2.0/)
+- **Imperatyw (strategia turowa):** [https://jdrgames.pl/imperatyw/](https://jdrgames.pl/imperatyw/) — kod i instrukcja w folderze [`imperatyw`](imperatyw/README.md)
 - **GitHub Pages domyślne:** [https://lukeprawko.github.io/fc8/](https://lukeprawko.github.io/fc8/)
 
 ---
