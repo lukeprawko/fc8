@@ -4,13 +4,14 @@ title = "Gierki Monorepo Gitleaks Security Profile"
 [extend]
 useDefault = true
 
-[rules]
 [[rules]]
+id = "gierki-cloudflare-api-token"
 description = "Cloudflare API Token / Global Key"
 regex = '''(?i)(?:cloudflare|cf)[-_]?(?:api[-_]?token|auth[-_]?key|secret)\s*[:=]\s*['\"][a-zA-Z0-9_\-]{30,50}['\"]'''
 tags = ["cloudflare", "secret"]
 
 [[rules]]
+id = "gierki-generic-secret-key"
 description = "Generic High-Entropy Secret Key"
 regex = '''(?i)(?:jwt_secret|session_secret|encryption_key)\s*[:=]\s*['\"][a-zA-Z0-9+/=_\-]{24,}['\"]'''
 tags = ["key", "generic"]
